@@ -1,4 +1,4 @@
-name: jusnity-lab-d179-main
+name: jusnity-lab-d179-solution
 
 services:
   db:
@@ -9,6 +9,8 @@ services:
       POSTGRES_PASSWORD: demo_pg_root_pass_change_me
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    networks:
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lab_store"]
       interval: 2s
@@ -19,9 +21,16 @@ services:
     build: ./app
     environment:
       DATABASE_URL: postgresql://lab_app:lab_app_demo_pass@db:5432/lab_store
+      # 層4：決済ページのスクリプト app/static/checkout.js の正しい SHA-256（デプロイ時に固定する）
+      CHECKOUT_JS_SHA256: "89ea08338f1cf9dd687eee6130c7b15946c964355a52be5a2f36f305e5a9c9cf"
     depends_on:
       db:
         condition: service_healthy
+    expose:
+      - "8000"
+    networks:
+      - frontend
+      - backend
 
   gateway:
     image: nginx:1.27-alpine
@@ -31,3 +40,10 @@ services:
       - api
     ports:
       - "127.0.0.1:${LAB_PORT:-24220}:8080"
+    networks:
+      - frontend
+
+networks:
+  frontend:
+  backend:
+    internal: true

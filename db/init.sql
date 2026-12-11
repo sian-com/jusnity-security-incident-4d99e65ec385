@@ -1,4 +1,4 @@
--- 学習用デモストア（架空データのみ）。main ブランチ＝脆弱な構成。
+-- 学習用デモストア（架空データのみ）。solution ブランチ＝多層修正済みの構成。
 
 CREATE ROLE lab_app LOGIN PASSWORD 'lab_app_demo_pass';
 
@@ -29,7 +29,7 @@ CREATE TABLE orders (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 管理操作・権限変更の記録（main では表だけがあり、アプリは何も書き込まない）
+-- 管理操作・権限変更の記録（層3：アプリは追記だけできる）
 CREATE TABLE admin_audit_logs (
     log_id        SERIAL PRIMARY KEY,
     actor_user_id INTEGER,
@@ -39,7 +39,7 @@ CREATE TABLE admin_audit_logs (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- 決済ページの改ざん検知の通知（main では表だけがあり、アプリは何も書き込まない）
+-- 決済ページの改ざん検知の通知（層4：アプリは追記だけできる）
 CREATE TABLE security_alerts (
     alert_id   SERIAL PRIMARY KEY,
     alert_kind TEXT NOT NULL,
@@ -60,6 +60,13 @@ INSERT INTO orders (user_id, card_holder, card_last4, amount) VALUES
     (2, 'TARO YAMADA',  '1111', 3300),
     (3, 'HANAKO SATO',  '4242', 1200);
 
--- 設定の甘さ：アプリ用ロールに全表の全権限を与えている（記録の削除・書き換えもできる）
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO lab_app;
-GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO lab_app;
+-- アプリ用ロールは必要な操作だけ（層1：role 列は書き換え不可／層3：記録表は追記だけ）
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO lab_app;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM lab_app;
+GRANT SELECT ON lab_users TO lab_app;
+GRANT UPDATE (display_name, phone) ON lab_users TO lab_app;
+GRANT SELECT, INSERT, UPDATE ON page_snippets TO lab_app;
+GRANT SELECT, INSERT ON orders TO lab_app;
+GRANT INSERT ON admin_audit_logs, security_alerts TO lab_app;
+GRANT USAGE ON SEQUENCE orders_order_id_seq, admin_audit_logs_log_id_seq, security_alerts_alert_id_seq TO lab_app;

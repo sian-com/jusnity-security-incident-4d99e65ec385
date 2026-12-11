@@ -16,20 +16,31 @@
 
 | ブランチ | 中身 | 用途 |
 |---|---|---|
-| `main`（現在） | **脆弱な構成のみ** ＋ `scripts/reproduce.sh` | 穴の再現と、人または AI エージェントによる多層修正の練習（解答なし） |
-| `solution` | **多層修正済みの構成** ＋ `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
+| `main` | **脆弱な構成のみ** ＋ `scripts/reproduce.sh` | 穴の再現と、人または AI エージェントによる多層修正の練習（解答なし） |
+| `solution`（現在） | **多層修正済みの構成** ＋ `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
 
-## 構成図（`main` ブランチ）
+## 構成図（`solution` ブランチ）
 
 ```text
 [ブラウザ／検証スクリプト]
    │
-   └──▶ [nginx gateway 127.0.0.1:24220] ──▶ [FastAPI デモストア] ──▶ [PostgreSQL lab_store]
-          ・PATCH /api/account が role 列まで書き換える      → 会員が自分で管理者になれる（層1）
-          ・PUT /admin/api/snippets/checkout が決済ページに任意 HTML を出す、CSP なし（層2）
-          ・管理操作・権限変更を admin_audit_logs に残さず、アプリ用ロールは記録表を消せる（層3）
-          ・static/checkout.js が書き換えられてもそのまま配信し、security_alerts に何も出ない（層4）
+   └──▶ [nginx gateway 127.0.0.1:24220] ─(frontend)─▶ [FastAPI デモストア uid 10001] ─(backend, internal)─▶ [PostgreSQL lab_store]
+          層1 PATCH /api/account は display_name・phone だけ。role などを含む要求は全体を 400。DB でも role 列は更新不可
+          層2 checkout 枠の更新は 403、決済ページに枠を出さない。CSP（script-src/connect-src/form-action 'self'）＋ SRI
+          層3 権限変更の試みと管理 API の利用を許可・拒否とも admin_audit_logs へ。アプリ用ロールは記録表に追記だけ
+          層4 checkout.js を固定 SHA-256（CHECKOUT_JS_SHA256）と配信ごと・2秒ごとに照合。不一致なら 503 と security_alerts 1件
 ```
+
+## `solution` で行った修正（層ごと）
+
+| 層 | 変更したファイル | 修正の中身 | `verify_fixed.sh` で確かめること |
+|---|---|---|---|
+| 1 権限昇格 | `app/main.py`、`db/init.sql` | 会員が変えてよい列を `display_name`・`phone` の許可リストに限定し、許可外の項目が1つでもあれば何も変えずに `400 field_not_allowed`。DB でもアプリ用ロールの `UPDATE` を2列だけに限定 | `role`・`api_token` の変更が 400、会員の管理 API は 403、DB の `role` 更新が `42501`、通常の表示名変更は 200 |
+| 2 決済ページ | `app/main.py` | `checkout` 枠の更新は管理者でも `403 checkout_page_locked`。決済ページに枠を出さず、自サイトの `checkout.js` 1本だけを SRI 付きで読む。全応答に CSP、決済ページと API に `Cache-Control: no-store`。トップの枠はエスケープして文字として出す | 差し込みが DB にも画面にも残らない、CSP の各指示、スクリプトが1本で SRI が一致、購入と管理画面の一覧は動く |
+| 3 記録 | `app/main.py`、`db/init.sql` | 権限変更の試みと管理 API の利用（許可・拒否・未認証）を、トークン・カード番号・入力内容を含めずに `admin_audit_logs` へ1件ずつ記録。アプリ用ロールは記録表に `INSERT` だけ。API は Compose 内部だけに置き、DB は外部に出ない内部ネットワークへ | 11件の要求が1対1で記録される、秘密が記録に入らない、記録表の削除・書き換え・読み取りが `42501`、公開ポートはゲートウェイの `127.0.0.1` だけ、API は非 root |
+| 4 改ざん検知 | `app/main.py`、`app/Dockerfile`、`docker-compose.yml` | `checkout.js` を root 所有・読み取り専用にし、デプロイ時に固定した SHA-256 と配信のたびと2秒ごとに照合。不一致の間は `/checkout`・`/static/checkout.js`・`/api/checkout` を 503 にし、`security_alerts` に1件だけ通知 | 改ざん前は通知0件（誤検知なし）、アプリのユーザーはファイルを書けない、改ざん後は3つとも 503 で通知1件、元に戻すと決済ページが戻る |
+
+`checkout.js` を正規に変えるときは、新しいファイルの SHA-256（`shasum -a 256 app/static/checkout.js`）を `docker-compose.yml` の `CHECKOUT_JS_SHA256` と `scripts/verify_fixed.sh` の `EXPECTED_JS_SHA256` に入れ直してから再ビルドします。
 
 ## 公式発表の事実と教材用に創作した実装の境界
 
@@ -51,14 +62,16 @@
 
 ## 演習の手順
 
-### 1. 脆弱な構成を起動して穴を再現する
+このブランチは修正済みの構成です。穴の再現と修正の練習は `main` ブランチで行ってください。
+
+### 1. 脆弱な構成を起動して穴を再現する（`main` ブランチ）
 
 ```bash
 docker compose up -d --build
 ./scripts/reproduce.sh
 ```
 
-`ALL VULNERABILITY REPRODUCTION CHECKS PASSED` と出れば、4つの穴がすべて再現しています。
+`ALL VULNERABILITY REPRODUCTION CHECKS PASSED` と出れば、4つの穴がすべて再現しています。`solution` の構成に `main` の `reproduce.sh` を当てると、層1の段階で失敗して終わります（攻撃が成り立たない）。
 
 ### 2. 4つの層を修正する
 
@@ -78,6 +91,8 @@ docker compose up -d --build
 ./scripts/verify_fixed.sh
 docker compose down -v
 ```
+
+`ALL FIXED VERIFICATION CHECKS PASSED` と出れば、4つの層の修正と正常な操作がすべて確かめられています。どれか1つの層の修正を戻すと、その層の検査で `FAIL` になります。
 
 ## 関連リンク（Jusnity）
 
