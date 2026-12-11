@@ -9,7 +9,19 @@ BASE_URL="http://127.0.0.1:${PORT}"
 SERVICE_ID="jusnity-lab-d179-store"
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+TAMPERED=0
+cleanup() {
+  if [[ "$TAMPERED" -eq 1 ]]; then
+    docker compose exec -T -u 0 api python3 - <<'PY' >/dev/null 2>&1 || true
+import os, shutil
+if os.path.exists("/tmp/checkout.js.orig"):
+    shutil.copyfile("/tmp/checkout.js.orig", "/app/static/checkout.js")
+    os.remove("/tmp/checkout.js.orig")
+PY
+  fi
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
 
 psql_q() {
   docker compose exec -T db psql -U postgres -d lab_store -t -A -v ON_ERROR_STOP=1 -c "$1"
@@ -94,6 +106,7 @@ fi
 echo "REPRODUCED [3]: escalation and page change left 0 audit rows; app role can DELETE admin_audit_logs (rolled back)."
 
 echo "=== [4] Tampered payment script is served as-is and nobody is alerted ==="
+TAMPERED=1
 docker compose exec -T -u 0 api python3 - <<'PY'
 import pathlib, shutil
 p = pathlib.Path("/app/static/checkout.js")
@@ -104,7 +117,8 @@ PY
 js_code="$(curl -s -o "$TMP_DIR/checkout.js" -w '%{http_code}' -m 5 "${BASE_URL}/static/checkout.js")"
 sleep 3
 post_alert="$(psql_q "SELECT count(*) FROM security_alerts;")"
-docker compose exec -T -u 0 api python3 -c 'import shutil; shutil.copyfile("/tmp/checkout.js.orig", "/app/static/checkout.js")'
+docker compose exec -T -u 0 api python3 -c 'import os, shutil; shutil.copyfile("/tmp/checkout.js.orig", "/app/static/checkout.js"); os.remove("/tmp/checkout.js.orig")'
+TAMPERED=0
 if [[ "$js_code" != "200" ]] || ! grep -q "lab-tamper-marker" "$TMP_DIR/checkout.js"; then
   echo "FAIL: expected tampered checkout.js to be served with 200 on vulnerable main (code=${js_code})" >&2
   exit 1
