@@ -37,7 +37,7 @@
 |---|---|---|---|
 | 1 権限昇格 | `app/main.py`、`db/init.sql` | 会員が変えてよい列を `display_name`・`phone` の許可リストに限定し、許可外の項目が1つでもあれば何も変えずに `400 field_not_allowed`。DB でもアプリ用ロールの `UPDATE` を2列だけに限定 | `role`・`api_token` の変更が 400、会員の管理 API は 403、DB の `role` 更新が `42501`、通常の表示名変更は 200 |
 | 2 決済ページ | `app/main.py` | `checkout` 枠の更新は管理者でも `403 checkout_page_locked`。決済ページに枠を出さず、自サイトの `checkout.js` 1本だけを SRI 付きで読む。全応答に CSP、決済ページと API に `Cache-Control: no-store`。トップの枠はエスケープして文字として出す | 差し込みが DB にも画面にも残らない、CSP の各指示、スクリプトが1本で SRI が一致、購入と管理画面の一覧は動く |
-| 3 記録 | `app/main.py`、`db/init.sql` | 権限変更の試みと管理 API の利用（許可・拒否・未認証）を、トークン・カード番号・入力内容を含めずに `admin_audit_logs` へ1件ずつ記録。アプリ用ロールは記録表に `INSERT` だけ。API は Compose 内部だけに置き、DB は外部に出ない内部ネットワークへ | 11件の要求が1対1で記録される、秘密が記録に入らない、記録表の削除・書き換え・読み取りが `42501`、公開ポートはゲートウェイの `127.0.0.1` だけ、API は非 root |
+| 3 記録 | `app/main.py`、`db/init.sql`、`docker-compose.yml`、`app/Dockerfile`、`gateway/nginx.conf` | 権限変更の試みと管理 API の利用（許可・拒否・未認証）を、トークン・カード番号・入力内容を含めずに `admin_audit_logs` へ1件ずつ記録。アプリ用ロールは記録表に `INSERT` だけ。API は Compose 内部だけに置き非 root（uid 10001）で実行、DB は外部に出ない内部ネットワークへ、ゲートウェイで要求サイズ上限（`client_max_body_size 16k`）を設定 | 11件の要求が1対1で記録される、秘密が記録に入らない、記録表の削除・書き換え・読み取りが `42501`、公開ポートはゲートウェイの `127.0.0.1` だけ、API は非 root |
 | 4 改ざん検知 | `app/main.py`、`app/Dockerfile`、`docker-compose.yml` | `checkout.js` を root 所有・読み取り専用にし、デプロイ時に固定した SHA-256 と配信のたびと2秒ごとに照合。不一致の間は `/checkout`・`/static/checkout.js`・`/api/checkout` を 503 にし、`security_alerts` に1件だけ通知 | 改ざん前は通知0件（誤検知なし）、アプリのユーザーはファイルを書けない、改ざん後は3つとも 503 で通知1件、元に戻すと決済ページが戻る |
 
 `checkout.js` を正規に変えるときは、新しいファイルの SHA-256（`shasum -a 256 app/static/checkout.js`）を `docker-compose.yml` の `CHECKOUT_JS_SHA256` と `scripts/verify_fixed.sh` の `EXPECTED_JS_SHA256` に入れ直してから再ビルドします。

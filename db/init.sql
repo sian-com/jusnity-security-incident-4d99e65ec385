@@ -53,7 +53,7 @@ INSERT INTO lab_users (user_id, email, display_name, phone, role, api_token) VAL
     (3, 'hanako.sato@example.invalid',  '佐藤 花子', '090-0000-0012', 'customer', 'tok_customer_sato');
 
 INSERT INTO page_snippets (page_key, body_html, updated_by) VALUES
-    ('top',      '<p>サンプルストアへようこそ（学習用デモ）</p>', 1),
+    ('top',      'サンプルストアへようこそ（学習用デモ）', 1),
     ('checkout', '', 1);
 
 INSERT INTO orders (user_id, card_holder, card_last4, amount) VALUES

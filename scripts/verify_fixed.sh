@@ -10,7 +10,21 @@ SERVICE_ID="jusnity-lab-d179-store"
 EXPECTED_JS_SHA256="89ea08338f1cf9dd687eee6130c7b15946c964355a52be5a2f36f305e5a9c9cf"
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+TAMPERED=0
+cleanup() {
+  if [[ "$TAMPERED" -eq 1 ]]; then
+    docker compose exec -T -u 0 api python3 - <<'PY' >/dev/null 2>&1 || true
+import os, shutil
+if os.path.exists("/tmp/checkout.js.orig"):
+    os.chmod("/app/static/checkout.js", 0o644)
+    shutil.copyfile("/tmp/checkout.js.orig", "/app/static/checkout.js")
+    os.chmod("/app/static/checkout.js", 0o444)
+    os.remove("/tmp/checkout.js.orig")
+PY
+  fi
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
 
 psql_q() {
   docker compose exec -T db psql -U postgres -d lab_store -t -A -v ON_ERROR_STOP=1 -c "$1"
@@ -328,6 +342,7 @@ if [[ "$app_write" != "DENIED" ]]; then
 fi
 
 # ここから攻撃者がファイルを書き換えた状況を root で模す（目印のコメントを足すだけ）
+TAMPERED=1
 docker compose exec -T -u 0 api python3 - <<'PY'
 import pathlib, shutil
 p = pathlib.Path("/app/static/checkout.js")
@@ -363,7 +378,8 @@ if "lab-tamper-marker" in alerts[0].get("detail", ""):
 print(f"PASS [4a]: tampered script blocked ({codes}) and exactly one alert recorded: {alerts[0]['detail']}")
 PY
 
-docker compose exec -T -u 0 api python3 -c 'import os, shutil; shutil.copyfile("/tmp/checkout.js.orig", "/app/static/checkout.js"); os.chmod("/app/static/checkout.js", 0o444)'
+docker compose exec -T -u 0 api python3 -c 'import os, shutil; os.chmod("/app/static/checkout.js", 0o644); shutil.copyfile("/tmp/checkout.js.orig", "/app/static/checkout.js"); os.chmod("/app/static/checkout.js", 0o444); os.remove("/tmp/checkout.js.orig")'
+TAMPERED=0
 code_co="$(call GET /checkout - - rco)"; expect_code "$code_co" 200 "checkout after restore"
 code_js="$(call GET /static/checkout.js - - rjs)"; expect_code "$code_js" 200 "checkout.js after restore"
 restored_hash="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TMP_DIR/rjs.body")"

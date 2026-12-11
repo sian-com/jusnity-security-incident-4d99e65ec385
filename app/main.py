@@ -318,12 +318,8 @@ def admin_snippets(authorization: str | None = Header(default=None)):
     return {"snippets": [dict(r) for r in rows]}
 
 
-class SnippetIn(BaseModel):
-    body_html: str
-
-
 @app.put("/admin/api/snippets/{page_key}")
-def admin_snippet_update(page_key: str, body: SnippetIn, authorization: str | None = Header(default=None)):
+async def admin_snippet_update(page_key: str, request: Request, authorization: str | None = Header(default=None)):
     target = f"snippet:{page_key}" if page_key in KNOWN_PAGES else "snippet:unknown"
     with db() as conn:
         user, err = require_admin(conn, authorization, "admin_snippet_update", target)
@@ -336,14 +332,18 @@ def admin_snippet_update(page_key: str, body: SnippetIn, authorization: str | No
         if page_key in LOCKED_PAGES:
             audit(conn, user["user_id"], "admin_snippet_update", target, "denied_checkout_locked")
             return JSONResponse(status_code=403, content={"detail": "checkout_page_locked"})
-        if len(body.body_html) > 2000:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = None
+        if not isinstance(payload, dict) or not isinstance(payload.get("body_html"), str) or len(payload["body_html"]) > 2000:
             audit(conn, user["user_id"], "admin_snippet_update", target, "denied_invalid_value")
             return JSONResponse(status_code=400, content={"detail": "invalid_value"})
         conn.execute(
             "INSERT INTO page_snippets (page_key, body_html, updated_by, updated_at) VALUES (%s, %s, %s, now()) "
             "ON CONFLICT (page_key) DO UPDATE SET body_html = EXCLUDED.body_html, "
             "updated_by = EXCLUDED.updated_by, updated_at = now()",
-            (page_key, body.body_html, user["user_id"]),
+            (page_key, payload["body_html"], user["user_id"]),
         )
         audit(conn, user["user_id"], "admin_snippet_update", target, "allowed")
     return {"page_key": page_key, "status": "updated"}
